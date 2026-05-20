@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}PeerReaper{% endblock %}
+{% block body %}
+<header>
+  <h1>PeerReaper</h1>
+  <div style="display: flex; align-items: center; gap: 16px;">
+    {% if qbit_connected %}
+      <span class="status ok">connected</span>
+    {% else %}
+      <span class="status err">disconnected</span>
+    {% endif %}
+    <form method="post" action="/logout" style="margin:0;">
+      <button class="ghost" type="submit">Logout</button>
+    </form>
+  </div>
+</header>
+
+<main>
+  <div class="grid-2">
+    <section>
+      <h2>Active peers</h2>
+      <div id="peers-table"
+           hx-get="/peers"
+           hx-trigger="every 5s, refresh from:body"
+           hx-swap="innerHTML">
+        {% include "_peers.html" %}
+      </div>
+    </section>
+
+    <section>
+      <h2>Banned peers</h2>
+      <div id="bans-table"
+           hx-get="/bans"
+           hx-trigger="every 5s, refresh from:body"
+           hx-swap="innerHTML">
+        {% include "_bans.html" %}
+      </div>
+    </section>
+  </div>
+
+  <section>
+    <h2>qBittorrent connection</h2>
+    <form id="settings-form" onsubmit="return false;">
+      <div class="form-row">
+        <div class="field">
+          <label for="qbit_url">URL</label>
+          <input type="url" id="qbit_url" name="qbit_url" value="{{ settings.qbit.url }}" required>
+        </div>
+        <div class="field">
+          <label for="qbit_username">Username</label>
+          <input type="text" id="qbit_username" name="qbit_username" value="{{ settings.qbit.username }}" required>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="qbit_password">Password <span class="muted">(leave blank to keep current)</span></label>
+          <input type="password" id="qbit_password" name="qbit_password" autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="unban_after_secs">Unban after (seconds)</label>
+          <input type="number" id="unban_after_secs" name="unban_after_secs" value="{{ settings.bans.unban_after_secs }}" min="1" required>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" hx-post="/settings" hx-target="#settings-result" hx-include="#settings-form">Save</button>
+        <button type="button" class="ghost" hx-post="/settings/test" hx-target="#settings-result" hx-include="#settings-form">Test connection</button>
+      </div>
+      <div id="settings-result" style="margin-top: 12px;"></div>
+    </form>
+  </section>
+</main>
+
+{% endblock %}

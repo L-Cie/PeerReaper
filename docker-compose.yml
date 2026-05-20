@@ -1,0 +1,16 @@
+services:
+  peerreaper:
+    image: ghcr.io/OWNER/peerreaper:latest
+    container_name: peerreaper
+    restart: unless-stopped
+    ports:
+      - "7878:7878"
+    environment:
+      PUID: 1000
+      PGID: 1000
+      TZ: Etc/UTC
+      PEERREAPER_WEB_BIND: 0.0.0.0:7878
+      PEERREAPER_WEB_PASSWORD: change-me
+    volumes:
+      - ./config:/config
+      - ./data:/data

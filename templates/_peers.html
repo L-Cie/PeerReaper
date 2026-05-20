@@ -1,0 +1,47 @@
+{% match peers_error %}
+  {% when Some with (msg) %}
+    <div class="error">{{ msg }}</div>
+  {% when None %}
+{% endmatch %}
+
+{% if !qbit_connected %}
+  <div class="empty">Configure qBittorrent below to see peers.</div>
+{% else if peers.is_empty() %}
+  <div class="empty">No peers on active torrents.</div>
+{% else %}
+  <table>
+    <thead>
+      <tr>
+        <th>IP</th>
+        <th>Port</th>
+        <th>Client</th>
+        <th>Country</th>
+        <th>Torrent</th>
+        <th class="num">DL</th>
+        <th class="num">UP</th>
+        <th class="num">Progress</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for peer in peers %}
+        <tr>
+          <td><code>{{ peer.ip }}</code></td>
+          <td class="num muted">{{ peer.port }}</td>
+          <td class="muted">{% if peer.client.is_empty() %}—{% else %}{{ peer.client }}{% endif %}</td>
+          <td class="muted">{% if peer.country.is_empty() %}—{% else %}{{ peer.country }}{% endif %}</td>
+          <td class="muted">{{ peer.torrent_name }}</td>
+          <td class="num">{{ peer.dl_human() }}</td>
+          <td class="num">{{ peer.up_human() }}</td>
+          <td class="num">{{ peer.progress_pct() }}</td>
+          <td>
+            <form method="post" action="/peers/ban" style="margin:0;">
+              <input type="hidden" name="ip" value="{{ peer.ip }}">
+              <button class="danger" type="submit" hx-post="/peers/ban" hx-swap="none">Ban</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}

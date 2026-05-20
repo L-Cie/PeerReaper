@@ -1,0 +1,7 @@
+target
+.git
+.github
+*.md
+config.toml
+data
+docker-compose.yml

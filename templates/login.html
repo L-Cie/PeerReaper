@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Sign in &mdash; PeerReaper{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <section>
+    <h2>PeerReaper</h2>
+    {% match error %}
+      {% when Some with (msg) %}
+        <div class="error">{{ msg }}</div>
+      {% when None %}
+    {% endmatch %}
+    <form method="post" action="/login" style="margin-top: 12px;">
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autofocus required>
+      </div>
+      <input type="submit" value="Sign in">
+    </form>
+  </section>
+</div>
+{% endblock %}

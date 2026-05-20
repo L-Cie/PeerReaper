@@ -1,0 +1,35 @@
+{% match bans_error %}
+  {% when Some with (msg) %}
+    <div class="error">{{ msg }}</div>
+  {% when None %}
+{% endmatch %}
+
+{% if bans.is_empty() %}
+  <div class="empty">No tracked bans.</div>
+{% else %}
+  <table>
+    <thead>
+      <tr>
+        <th>IP</th>
+        <th>Age</th>
+        <th>Auto-unban in</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for ban in bans %}
+        <tr>
+          <td><code>{{ ban.ip }}</code></td>
+          <td class="muted">{{ ban.age_human() }}</td>
+          <td class="muted">{{ ban.remaining_human() }}</td>
+          <td>
+            <form method="post" action="/bans/unban" style="margin:0;">
+              <input type="hidden" name="ip" value="{{ ban.ip }}">
+              <button class="ghost" type="submit" hx-post="/bans/unban" hx-swap="none">Unban</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
