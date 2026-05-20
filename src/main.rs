@@ -1,4 +1,3 @@
-mod config;
 mod qbit;
 mod settings;
 mod state;
@@ -24,6 +23,14 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let web_bind = std::env::var("PEERREAPER_WEB_BIND")
+        .unwrap_or_else(|_| "0.0.0.0:8642".to_string());
+    let web_password = std::env::var("PEERREAPER_WEB_PASSWORD")
+        .context("PEERREAPER_WEB_PASSWORD must be set")?;
+    if web_password.is_empty() {
+        anyhow::bail!("PEERREAPER_WEB_PASSWORD must not be empty");
+    }
+
     let data_dir = std::env::var("PEERREAPER_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("data"));
@@ -31,12 +38,8 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("creating data dir {}", data_dir.display()))?;
 
-    let config_path = data_dir.join("config.toml");
     let settings_path = data_dir.join("settings.json");
     let bans_path = data_dir.join("bans.json");
-
-    let cfg = config::Config::load(&config_path)
-        .with_context(|| format!("loading config from {}", config_path.display()))?;
 
     let settings = settings::Settings::load_or_init(&settings_path)
         .with_context(|| format!("loading settings from {}", settings_path.display()))?;
@@ -49,7 +52,7 @@ async fn main() -> Result<()> {
     let store = state::BanStore::load(bans_path.clone())
         .with_context(|| format!("loading state from {}", bans_path.display()))?;
 
-    let initial_qbit = if settings.is_qbit_configured() {
+    let (initial_qbit, initial_version) = if settings.is_qbit_configured() {
         match qbit::QbitClient::new(&settings.qbit) {
             Ok(client) => {
                 let client = Arc::new(client);
@@ -57,34 +60,35 @@ async fn main() -> Result<()> {
                     Ok(_) => match client.version().await {
                         Ok(v) => {
                             info!(version = %v, "connected to qBittorrent");
-                            Some(client)
+                            (Some(client), Some(v))
                         }
                         Err(e) => {
                             warn!(error = %e, "version check failed; will retry via UI");
-                            Some(client)
+                            (Some(client), None)
                         }
                     },
                     Err(e) => {
                         warn!(error = %e, "initial qBittorrent login failed; configure via UI");
-                        None
+                        (None, None)
                     }
                 }
             }
             Err(e) => {
                 warn!(error = %e, "invalid qBittorrent URL; configure via UI");
-                None
+                (None, None)
             }
         }
     } else {
         info!("qBittorrent not configured yet; visit the web UI");
-        None
+        (None, None)
     };
 
     let app_state = Arc::new(web::AppState {
-        web_password: cfg.web.password.clone(),
+        web_password,
         settings_path: settings_path.clone(),
         settings: RwLock::new(settings),
         qbit: RwLock::new(initial_qbit),
+        qbit_version: RwLock::new(initial_version),
         store: Mutex::new(store),
         sessions: RwLock::new(HashSet::new()),
     });
@@ -103,10 +107,10 @@ async fn main() -> Result<()> {
     });
 
     let router = web::router(app_state.clone());
-    let listener = tokio::net::TcpListener::bind(&cfg.web.bind)
+    let listener = tokio::net::TcpListener::bind(&web_bind)
         .await
-        .with_context(|| format!("binding web server to {}", cfg.web.bind))?;
-    info!(bind = %cfg.web.bind, data_dir = %data_dir.display(), "web UI listening");
+        .with_context(|| format!("binding web server to {}", web_bind))?;
+    info!(bind = %web_bind, data_dir = %data_dir.display(), "web UI listening");
 
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
@@ -184,6 +188,9 @@ async fn detect_slow_peers(
 
     let mut max_dl: HashMap<String, u64> = HashMap::new();
     for p in &peers {
+        if p.dl_speed == 0 {
+            continue;
+        }
         if !watch_during_download && !qbit::is_seeding_only_state(&p.torrent_state) {
             continue;
         }
@@ -203,14 +210,14 @@ async fn detect_slow_peers(
     }
 
     info!(count = to_ban.len(), threshold_kib_s = settings.bans.min_dl_speed_kib_s, "banning slow peers");
-    for ip in to_ban {
+    for (ip, last_speed) in to_ban {
         match client.ban(&ip).await {
             Ok(_) => {
                 let mut guard = state.store.lock().await;
-                if let Err(e) = guard.record(&ip) {
+                if let Err(e) = guard.record(&ip, last_speed) {
                     error!(ip = %ip, error = %e, "failed to record auto-ban");
                 } else {
-                    info!(ip = %ip, "auto-banned slow peer");
+                    info!(ip = %ip, last_speed_bps = last_speed, "auto-banned slow peer");
                 }
             }
             Err(e) => {

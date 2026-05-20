@@ -1,0 +1,28 @@
+<header>
+  <div style="display: flex; align-items: center; gap: 12px;">
+    <a href="/" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit;">
+      <img src="/icon.png" alt="" style="height: 28px; width: 28px; border-radius: 4px;">
+      <h1 style="margin: 0; font-size: 16px;">PeerReaper</h1>
+    </a>
+    <nav style="display: flex; gap: 4px; margin-left: 24px;">
+      <a href="/" class="navlink {% if page == "dashboard" %}active{% endif %}">Dashboard</a>
+      <a href="/bans" class="navlink {% if page == "bans" %}active{% endif %}">Bans</a>
+      <a href="/settings" class="navlink {% if page == "settings" %}active{% endif %}">Settings</a>
+    </nav>
+  </div>
+  <div style="display: flex; align-items: center; gap: 16px;">
+    {% if qbit_connected %}
+      <div class="status ok" style="display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25;">
+        <span style="font-size: 12px;">{{ qbit_url }}</span>
+        <span style="font-size: 11px; color: #94a3b8;">
+          {% match qbit_version %}{% when Some with (v) %}qBittorrent {{ v }}{% when None %}connected{% endmatch %}
+        </span>
+      </div>
+    {% else %}
+      <span class="status err">disconnected</span>
+    {% endif %}
+    <form method="post" action="/logout" style="margin:0;">
+      <button class="ghost" type="submit">Logout</button>
+    </form>
+  </div>
+</header>

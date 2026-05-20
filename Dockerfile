@@ -26,7 +26,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 ENV PEERREAPER_DATA_DIR=/data \
     PUID=1000 \
     PGID=1000
-EXPOSE 7878
+EXPOSE 8642
 VOLUME ["/data"]
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -1,17 +1,53 @@
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BanEntry {
+    pub banned_at: u64,
+    #[serde(default)]
+    pub last_speed_bps: u64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct StateFile {
-    bans: HashMap<String, u64>,
+    #[serde(deserialize_with = "deserialize_bans_compat")]
+    bans: HashMap<String, BanEntry>,
+}
+
+fn deserialize_bans_compat<'de, D>(
+    deserializer: D,
+) -> Result<HashMap<String, BanEntry>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Record {
+        Legacy(u64),
+        New(BanEntry),
+    }
+    let raw: HashMap<String, Record> = HashMap::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|(k, r)| {
+            let entry = match r {
+                Record::Legacy(t) => BanEntry {
+                    banned_at: t,
+                    last_speed_bps: 0,
+                },
+                Record::New(e) => e,
+            };
+            (k, entry)
+        })
+        .collect())
 }
 
 pub struct BanStore {
     path: PathBuf,
-    bans: HashMap<String, u64>,
+    bans: HashMap<String, BanEntry>,
 }
 
 impl BanStore {
@@ -28,8 +64,14 @@ impl BanStore {
         Ok(Self { path, bans })
     }
 
-    pub fn record(&mut self, ip: &str) -> Result<()> {
-        self.bans.insert(ip.to_string(), now_secs());
+    pub fn record(&mut self, ip: &str, last_speed_bps: u64) -> Result<()> {
+        self.bans.insert(
+            ip.to_string(),
+            BanEntry {
+                banned_at: now_secs(),
+                last_speed_bps,
+            },
+        );
         self.persist()
     }
 
@@ -40,10 +82,10 @@ impl BanStore {
         Ok(())
     }
 
-    pub fn snapshot(&self) -> Vec<(String, u64)> {
+    pub fn snapshot(&self) -> Vec<(String, BanEntry)> {
         self.bans
             .iter()
-            .map(|(k, v)| (k.clone(), *v))
+            .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     }
 
@@ -52,7 +94,7 @@ impl BanStore {
         let ttl_secs = ttl.as_secs();
         self.bans
             .iter()
-            .filter(|(_, t)| now.saturating_sub(**t) >= ttl_secs)
+            .filter(|(_, e)| now.saturating_sub(e.banned_at) >= ttl_secs)
             .map(|(ip, _)| ip.clone())
             .collect()
     }

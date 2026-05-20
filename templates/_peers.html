@@ -1,3 +1,5 @@
+{% macro arrow(col) %}{% if sort == col %}<span class="arrow">{% if dir == "desc" %}↓{% else %}↑{% endif %}</span>{% endif %}{% endmacro %}
+
 {% match peers_error %}
   {% when Some with (msg) %}
     <div class="error">{{ msg }}</div>
@@ -5,21 +7,21 @@
 {% endmatch %}
 
 {% if !qbit_connected %}
-  <div class="empty">Configure qBittorrent below to see peers.</div>
+  <div class="empty">Configure qBittorrent in <a href="/settings" style="color:#60a5fa;">Settings</a> to see peers.</div>
 {% else if peers.is_empty() %}
-  <div class="empty">No peers on active torrents.</div>
+  <div class="empty">No active peers (downloading at &gt; 0 KB/s).</div>
 {% else %}
   <table>
     <thead>
       <tr>
-        <th>IP</th>
-        <th>Port</th>
-        <th>Client</th>
-        <th>Country</th>
-        <th>Torrent</th>
-        <th class="num">DL</th>
-        <th class="num">UP</th>
-        <th class="num">Progress</th>
+        <th class="sortable" onclick="setPeerSort('ip')">IP{% call arrow("ip") %}</th>
+        <th class="sortable" onclick="setPeerSort('port')">Port{% call arrow("port") %}</th>
+        <th class="sortable" onclick="setPeerSort('client')">Client{% call arrow("client") %}</th>
+        <th class="sortable" onclick="setPeerSort('country')">Country{% call arrow("country") %}</th>
+        <th class="sortable" onclick="setPeerSort('torrent')">Torrent{% call arrow("torrent") %}</th>
+        <th class="sortable num" onclick="setPeerSort('dl')">DL{% call arrow("dl") %}</th>
+        <th class="sortable num" onclick="setPeerSort('up')">UP{% call arrow("up") %}</th>
+        <th class="sortable num" onclick="setPeerSort('progress')">Progress{% call arrow("progress") %}</th>
         <th></th>
       </tr>
     </thead>
@@ -37,6 +39,7 @@
           <td>
             <form method="post" action="/peers/ban" style="margin:0;">
               <input type="hidden" name="ip" value="{{ peer.ip }}">
+              <input type="hidden" name="dl_speed_bps" value="{{ peer.dl_speed }}">
               <button class="danger" type="submit" hx-post="/peers/ban" hx-swap="none">Ban</button>
             </form>
           </td>

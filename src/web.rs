@@ -1,8 +1,8 @@
 use crate::qbit::{Peer, QbitClient};
 use crate::settings::{BanSettings, QbitCreds, Settings};
-use crate::state::BanStore;
+use crate::state::{BanEntry, BanStore};
 use askama::Template;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -11,6 +11,7 @@ use axum::{Form, Router};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use rand::Rng;
 use serde::Deserialize;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -27,6 +28,7 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub settings: RwLock<Settings>,
     pub qbit: RwLock<Option<Arc<QbitClient>>>,
+    pub qbit_version: RwLock<Option<String>>,
     pub store: Mutex<BanStore>,
     pub sessions: RwLock<HashSet<String>>,
 }
@@ -40,20 +42,33 @@ impl AppState {
         self.settings.read().unwrap().clone()
     }
 
+    pub fn current_version(&self) -> Option<String> {
+        self.qbit_version.read().ok().and_then(|g| g.clone())
+    }
+
     pub fn set_qbit(&self, client: Option<Arc<QbitClient>>) {
         *self.qbit.write().unwrap() = client;
+    }
+
+    pub fn set_version(&self, version: Option<String>) {
+        *self.qbit_version.write().unwrap() = version;
     }
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/", get(dashboard))
-        .route("/peers", get(peers_partial))
-        .route("/peers/ban", post(ban_peer))
-        .route("/bans", get(bans_partial))
-        .route("/bans/unban", post(unban_peer))
-        .route("/settings", post(save_settings))
+        // pages
+        .route("/", get(dashboard_page))
+        .route("/bans", get(bans_page))
+        .route("/settings", get(settings_page).post(save_settings))
         .route("/settings/test", post(test_settings))
+        // partials (htmx swaps)
+        .route("/peers/list", get(peers_partial))
+        .route("/bans/list", get(bans_partial))
+        // actions
+        .route("/peers/ban", post(ban_peer))
+        .route("/bans/unban", post(unban_peer))
+        .route("/bans/unban-all", post(unban_all))
         .route("/logout", post(do_logout))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -93,6 +108,8 @@ async fn require_auth(
     }
 }
 
+// -- Templates ----------------------------------------------------------------
+
 #[derive(Template)]
 #[template(path = "login.html")]
 struct LoginTemplate {
@@ -102,12 +119,35 @@ struct LoginTemplate {
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 struct DashboardTemplate {
-    settings: Settings,
     qbit_connected: bool,
+    qbit_url: String,
+    qbit_version: Option<String>,
+    page: &'static str,
     peers: Vec<Peer>,
     peers_error: Option<String>,
+    sort: String,
+    dir: String,
+}
+
+#[derive(Template)]
+#[template(path = "bans.html")]
+struct BansPageTemplate {
+    qbit_connected: bool,
+    qbit_url: String,
+    qbit_version: Option<String>,
+    page: &'static str,
     bans: Vec<BanRow>,
     bans_error: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "settings.html")]
+struct SettingsPageTemplate {
+    qbit_connected: bool,
+    qbit_url: String,
+    qbit_version: Option<String>,
+    page: &'static str,
+    settings: Settings,
 }
 
 #[derive(Template)]
@@ -116,6 +156,8 @@ struct PeersTemplate {
     peers: Vec<Peer>,
     peers_error: Option<String>,
     qbit_connected: bool,
+    sort: String,
+    dir: String,
 }
 
 #[derive(Template)]
@@ -137,6 +179,7 @@ pub struct BanRow {
     pub ip: String,
     pub age_secs: u64,
     pub remaining_secs: i64,
+    pub last_speed_bps: u64,
 }
 
 impl BanRow {
@@ -150,7 +193,16 @@ impl BanRow {
             format_duration(self.remaining_secs)
         }
     }
+    pub fn last_speed_human(&self) -> String {
+        if self.last_speed_bps == 0 {
+            "—".to_string()
+        } else {
+            format_speed(self.last_speed_bps)
+        }
+    }
 }
+
+// -- Login flow ---------------------------------------------------------------
 
 async fn login_page(jar: CookieJar, State(state): State<Arc<AppState>>) -> Response {
     if let Some(c) = jar.get(SESSION_COOKIE) {
@@ -173,8 +225,8 @@ async fn do_login(
 ) -> Response {
     let expected = state.web_password.as_bytes();
     let provided = form.password.as_bytes();
-    let matches = expected.len() == provided.len()
-        && bool::from(expected.ct_eq(provided));
+    let matches =
+        expected.len() == provided.len() && bool::from(expected.ct_eq(provided));
 
     if !matches {
         return render(&LoginTemplate {
@@ -202,37 +254,88 @@ async fn do_logout(State(state): State<Arc<AppState>>, jar: CookieJar) -> Respon
     (jar, Redirect::to("/login")).into_response()
 }
 
-async fn dashboard(State(state): State<Arc<AppState>>) -> Response {
+// -- Pages --------------------------------------------------------------------
+
+async fn dashboard_page(
+    State(state): State<Arc<AppState>>,
+    Query(sort): Query<PeerSort>,
+) -> Response {
     let settings = state.current_settings();
     let qbit = state.current_qbit();
     let qbit_connected = qbit.is_some();
 
     let (peers, peers_error) = match &qbit {
         Some(c) => match c.all_peers().await {
-            Ok(p) => (p, None),
+            Ok(p) => (sorted_and_filtered_peers(p, &sort.sort, &sort.dir), None),
             Err(e) => (Vec::new(), Some(format!("{e:#}"))),
         },
         None => (Vec::new(), Some("qBittorrent not configured.".into())),
     };
 
-    let bans = build_ban_rows(&state).await;
-
     render(&DashboardTemplate {
-        settings,
         qbit_connected,
+        qbit_url: settings.qbit.url,
+        qbit_version: state.current_version(),
+        page: "dashboard",
         peers,
         peers_error,
+        sort: sort.sort,
+        dir: sort.dir,
+    })
+}
+
+async fn bans_page(State(state): State<Arc<AppState>>) -> Response {
+    let settings = state.current_settings();
+    let bans = build_ban_rows(&state).await;
+
+    render(&BansPageTemplate {
+        qbit_connected: state.current_qbit().is_some(),
+        qbit_url: settings.qbit.url,
+        qbit_version: state.current_version(),
+        page: "bans",
         bans,
         bans_error: None,
     })
 }
 
-async fn peers_partial(State(state): State<Arc<AppState>>) -> Response {
+async fn settings_page(State(state): State<Arc<AppState>>) -> Response {
+    let settings = state.current_settings();
+
+    render(&SettingsPageTemplate {
+        qbit_connected: state.current_qbit().is_some(),
+        qbit_url: settings.qbit.url.clone(),
+        qbit_version: state.current_version(),
+        page: "settings",
+        settings,
+    })
+}
+
+// -- Partials -----------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct PeerSort {
+    #[serde(default = "default_sort")]
+    sort: String,
+    #[serde(default = "default_dir")]
+    dir: String,
+}
+
+fn default_sort() -> String {
+    "dl".into()
+}
+fn default_dir() -> String {
+    "desc".into()
+}
+
+async fn peers_partial(
+    State(state): State<Arc<AppState>>,
+    Query(sort): Query<PeerSort>,
+) -> Response {
     let qbit = state.current_qbit();
     let qbit_connected = qbit.is_some();
     let (peers, peers_error) = match qbit {
         Some(c) => match c.all_peers().await {
-            Ok(p) => (p, None),
+            Ok(p) => (sorted_and_filtered_peers(p, &sort.sort, &sort.dir), None),
             Err(e) => (Vec::new(), Some(format!("{e:#}"))),
         },
         None => (Vec::new(), Some("qBittorrent not configured.".into())),
@@ -241,6 +344,8 @@ async fn peers_partial(State(state): State<Arc<AppState>>) -> Response {
         peers,
         peers_error,
         qbit_connected,
+        sort: sort.sort,
+        dir: sort.dir,
     })
 }
 
@@ -252,24 +357,48 @@ async fn bans_partial(State(state): State<Arc<AppState>>) -> Response {
     })
 }
 
+fn sorted_and_filtered_peers(peers: Vec<Peer>, sort: &str, dir: &str) -> Vec<Peer> {
+    let mut filtered: Vec<Peer> = peers.into_iter().filter(|p| p.dl_speed > 0).collect();
+    let asc = dir != "desc";
+    match sort {
+        "ip" => filtered.sort_by(|a, b| a.ip.cmp(&b.ip)),
+        "port" => filtered.sort_by_key(|p| p.port),
+        "client" => filtered.sort_by(|a, b| a.client.cmp(&b.client)),
+        "country" => filtered.sort_by(|a, b| a.country.cmp(&b.country)),
+        "torrent" => filtered.sort_by(|a, b| a.torrent_name.cmp(&b.torrent_name)),
+        "up" => filtered.sort_by_key(|p| p.up_speed),
+        "progress" => filtered.sort_by(|a, b| {
+            a.progress
+                .partial_cmp(&b.progress)
+                .unwrap_or(Ordering::Equal)
+        }),
+        _ => filtered.sort_by_key(|p| p.dl_speed),
+    }
+    if !asc {
+        filtered.reverse();
+    }
+    filtered
+}
+
 async fn build_ban_rows(state: &AppState) -> Vec<BanRow> {
     let ttl = state.current_settings().bans.unban_after_secs as i64;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    let snapshot = {
+    let snapshot: Vec<(String, BanEntry)> = {
         let guard = state.store.lock().await;
         guard.snapshot()
     };
     let mut rows: Vec<BanRow> = snapshot
         .into_iter()
-        .map(|(ip, ts)| {
-            let age = (now - ts as i64).max(0);
+        .map(|(ip, e)| {
+            let age = (now - e.banned_at as i64).max(0);
             BanRow {
                 ip,
                 age_secs: age as u64,
                 remaining_secs: ttl - age,
+                last_speed_bps: e.last_speed_bps,
             }
         })
         .collect();
@@ -277,14 +406,18 @@ async fn build_ban_rows(state: &AppState) -> Vec<BanRow> {
     rows
 }
 
+// -- Actions ------------------------------------------------------------------
+
 #[derive(Deserialize)]
-struct IpForm {
+struct BanForm {
     ip: String,
+    #[serde(default)]
+    dl_speed_bps: u64,
 }
 
 async fn ban_peer(
     State(state): State<Arc<AppState>>,
-    Form(form): Form<IpForm>,
+    Form(form): Form<BanForm>,
 ) -> Response {
     let ip = form.ip.trim().to_string();
     if ip.is_empty() {
@@ -296,7 +429,7 @@ async fn ban_peer(
     match qbit.ban(&ip).await {
         Ok(_) => {
             let mut guard = state.store.lock().await;
-            if let Err(e) = guard.record(&ip) {
+            if let Err(e) = guard.record(&ip, form.dl_speed_bps) {
                 error!(ip = %ip, error = %e, "failed to record ban");
             } else {
                 info!(ip = %ip, "manually banned");
@@ -304,10 +437,16 @@ async fn ban_peer(
         }
         Err(e) => {
             error!(ip = %ip, error = %e, "ban failed");
-            return (StatusCode::BAD_GATEWAY, format!("ban failed: {e:#}")).into_response();
+            return (StatusCode::BAD_GATEWAY, format!("ban failed: {e:#}"))
+                .into_response();
         }
     }
     trigger_refresh()
+}
+
+#[derive(Deserialize)]
+struct IpForm {
+    ip: String,
 }
 
 async fn unban_peer(
@@ -335,11 +474,42 @@ async fn unban_peer(
         }
         Err(e) => {
             error!(ip = %ip, error = %e, "unban failed");
-            return (StatusCode::BAD_GATEWAY, format!("unban failed: {e:#}")).into_response();
+            return (StatusCode::BAD_GATEWAY, format!("unban failed: {e:#}"))
+                .into_response();
         }
     }
     trigger_refresh()
 }
+
+async fn unban_all(State(state): State<Arc<AppState>>) -> Response {
+    let Some(qbit) = state.current_qbit() else {
+        return (StatusCode::BAD_REQUEST, "qBittorrent not configured").into_response();
+    };
+    let ips: Vec<String> = {
+        let guard = state.store.lock().await;
+        guard.snapshot().into_iter().map(|(ip, _)| ip).collect()
+    };
+    if ips.is_empty() {
+        return trigger_refresh();
+    }
+    info!(count = ips.len(), "unbanning all tracked peers");
+    for ip in ips {
+        match qbit.unban(&ip).await {
+            Ok(_) => {
+                let mut guard = state.store.lock().await;
+                if let Err(e) = guard.forget(&ip) {
+                    error!(ip = %ip, error = %e, "failed to update state file");
+                }
+            }
+            Err(e) => {
+                error!(ip = %ip, error = %e, "unban failed during unban-all; entry kept");
+            }
+        }
+    }
+    trigger_refresh()
+}
+
+// -- Settings save/test -------------------------------------------------------
 
 #[derive(Deserialize)]
 struct SettingsForm {
@@ -405,6 +575,8 @@ async fn save_settings(
         Ok(c) => Arc::new(c),
         Err(e) => {
             *state.settings.write().unwrap() = new_settings;
+            state.set_qbit(None);
+            state.set_version(None);
             return render(&SettingsResultTemplate {
                 ok: false,
                 message: format!("Saved, but URL is invalid: {e:#}"),
@@ -417,14 +589,18 @@ async fn save_settings(
 
     match login_result {
         Ok(_) => {
+            let version = client.version().await.ok();
             state.set_qbit(Some(client));
-            render(&SettingsResultTemplate {
-                ok: true,
-                message: "Settings saved and connected.".into(),
-            })
+            state.set_version(version.clone());
+            let msg = match version {
+                Some(v) => format!("Settings saved. Connected to qBittorrent {v}."),
+                None => "Settings saved. Connected.".to_string(),
+            };
+            render(&SettingsResultTemplate { ok: true, message: msg })
         }
         Err(e) => {
             state.set_qbit(None);
+            state.set_version(None);
             render(&SettingsResultTemplate {
                 ok: false,
                 message: format!("Saved, but connection failed: {e:#}"),
@@ -471,6 +647,8 @@ async fn test_settings(
     }
 }
 
+// -- Helpers ------------------------------------------------------------------
+
 fn render<T: Template>(t: &T) -> Response {
     match t.render() {
         Ok(s) => Html(s).into_response(),
@@ -491,7 +669,8 @@ fn new_session_token() -> String {
     let mut rng = rand::thread_rng();
     (0..32)
         .map(|_| {
-            const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+            const CHARS: &[u8] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
             CHARS[rng.gen_range(0..CHARS.len())] as char
         })
         .collect()
@@ -509,5 +688,16 @@ fn format_duration(secs: i64) -> String {
         format!("{sign}{m}m {s}s")
     } else {
         format!("{sign}{s}s")
+    }
+}
+
+fn format_speed(bps: u64) -> String {
+    let v = bps as f64;
+    if v < 1024.0 {
+        format!("{bps} B/s")
+    } else if v < 1024.0 * 1024.0 {
+        format!("{:.1} KiB/s", v / 1024.0)
+    } else {
+        format!("{:.2} MiB/s", v / (1024.0 * 1024.0))
     }
 }

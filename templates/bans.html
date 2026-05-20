@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Banned peers &mdash; PeerReaper{% endblock %}
+{% block body %}
+{% include "_header.html" %}
+
+<main>
+  <section>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+      <h2 style="margin: 0;">Banned peers</h2>
+      <button class="danger"
+              hx-post="/bans/unban-all"
+              hx-confirm="Unban all currently tracked peers?"
+              hx-swap="none">Unban all</button>
+    </div>
+    <div id="bans-table"
+         hx-get="/bans/list"
+         hx-trigger="every 5s, refresh from:body"
+         hx-swap="innerHTML">
+      {% include "_bans.html" %}
+    </div>
+  </section>
+</main>
+{% endblock %}

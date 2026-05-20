@@ -10,82 +10,76 @@
 
 ---
 
-## Status
-
-Early. The pieces that exist today:
+## Features
 
 - Connect and authenticate to a qBittorrent 5.1.4 Web API instance
 - Web UI with single-password login
-- View peers across active torrents
-- Manually ban a peer's IP
-- View tracked bans and unban manually
-- Auto-unban tracked bans after a configurable TTL
-- Persistent state across restarts (JSON files)
-
-Not yet implemented:
-
-- Automatic banning of peers below a download-speed threshold (the eventual purpose)
-- Per-torrent peer detail / sorting / filtering in the UI
+- Dashboard: active peers (only those downloading at > 0 KB/s), sortable columns, fixed-height scrollable table
+- **Automatic banning** of slow leechers — peers below a configurable KiB/s threshold are banned after they've been observed slow across two consecutive sweeps
+- Scope toggle: by default only torrents that are *only seeding* are watched; optionally include actively-downloading torrents
+- Manual ban from the dashboard; manual unban from the bans page; **unban-all** in one click
+- Auto-unban after a configurable TTL
+- Last observed download speed recorded with each ban
+- Persistent state across restarts
 
 ## Quick start (Docker Compose)
 
 ```yaml
 services:
   peerreaper:
-    image: ghcr.io/L-Cie/peerreaper:latest
+    image: ghcr.io/l-cie/peerreaper:latest
     container_name: peerreaper
     restart: unless-stopped
     ports:
-      - "7878:7878"
+      - "8642:8642"
     environment:
       PUID: 1000
       PGID: 1000
       TZ: Etc/UTC
-      PEERREAPER_WEB_BIND: 0.0.0.0:7878
+      PEERREAPER_WEB_BIND: 0.0.0.0:8642
       PEERREAPER_WEB_PASSWORD: change-me
     volumes:
       - ./data:/data
 ```
 
- Open `http://<host>:7878`, sign in with the password from `PEERREAPER_WEB_PASSWORD`, and point the app at your qBittorrent instance via the settings panel.
+ Open `http://<host>:8642`, sign in with the password from `PEERREAPER_WEB_PASSWORD`, and point the app at your qBittorrent instance via the settings panel.
 
 > GHCR images are private by default. After the first successful CI run, mark the package public in your repo's package settings if you want to pull without authentication.
 
 ## Configuration
 
-Everything lives in a single data directory (`/data` in Docker, `./data` when running from source). The directory holds:
+PeerReaper has exactly two configuration surfaces:
 
-- `config.toml` — optional bootstrap (web bind + password)
-- `settings.json` — runtime settings written by the web UI (qBit URL/creds, unban TTL)
-- `bans.json` — IPs PeerReaper has banned, with timestamps
+1. **Environment variables** for bootstrap — web bind, web password, data dir
+2. **The web UI** for everything else — qBit URL/creds, ban thresholds, etc.
 
-Bootstrap settings can be supplied via `config.toml` **or** via environment variables. Environment variables win.
+Nothing else. No second config file, no overlap.
 
-### Bootstrap (set before first run)
+### Bootstrap (environment variables)
 
-| Setting          | Env var                    | Default     | Notes                                      |
-| ---------------- | -------------------------- | ----------- | ------------------------------------------ |
-| Web bind address | `PEERREAPER_WEB_BIND`      | —           | e.g. `0.0.0.0:7878`                        |
-| Web password     | `PEERREAPER_WEB_PASSWORD`  | —           | Required. Anyone with this can read creds. |
-| Data directory   | `PEERREAPER_DATA_DIR`      | `/data`     | Holds `config.toml`, `settings.json`, `bans.json`. |
-| PUID / PGID      | `PUID` / `PGID`            | `1000`      | UID/GID the binary runs as (Docker only).  |
+| Setting          | Env var                    | Default          | Notes                                       |
+| ---------------- | -------------------------- | ---------------- | ------------------------------------------- |
+| Web bind address | `PEERREAPER_WEB_BIND`      | `0.0.0.0:8642`   |                                             |
+| Web password     | `PEERREAPER_WEB_PASSWORD`  | —                | **Required.** Protects the web UI.          |
+| Data directory   | `PEERREAPER_DATA_DIR`      | `/data` (Docker) | Holds `settings.json` + `bans.json`.        |
+| PUID / PGID      | `PUID` / `PGID`            | `1000`           | UID/GID the binary runs as (Docker only).   |
 
-### Runtime (set via the web UI)
+### Runtime (the web UI)
 
-These live in `<data_dir>/settings.json` and are edited from the **qBittorrent connection** panel:
+Everything qBit-related lives in `<data_dir>/settings.json`, written from the **Settings** page:
 
 - qBit URL, username, password
-- Unban-after duration (seconds)
+- Unban-after duration
+- Auto-ban toggle, KiB/s threshold, watch-during-download toggle
 
-For first-run convenience inside Docker, the following env vars seed `settings.json` if it doesn't exist yet: `PEERREAPER_QBIT_URL`, `PEERREAPER_QBIT_USERNAME`, `PEERREAPER_QBIT_PASSWORD`, `PEERREAPER_UNBAN_AFTER_SECS`.
+For first-run convenience, these env vars seed `settings.json` if it doesn't exist yet: `PEERREAPER_QBIT_URL`, `PEERREAPER_QBIT_USERNAME`, `PEERREAPER_QBIT_PASSWORD`, `PEERREAPER_UNBAN_AFTER_SECS`.
 
-### Example `<data_dir>/config.toml`
+### Files in the data directory
 
-```toml
-[web]
-bind = "0.0.0.0:7878"
-password = "change-me"
-```
+| File            | Written by              | Purpose                                          |
+| --------------- | ----------------------- | ------------------------------------------------ |
+| `settings.json` | Web UI / first-run seed | qBit creds, ban settings                         |
+| `bans.json`     | Sweep + manual ban/unban| IPs PeerReaper banned + last observed DL speed   |
 
 ## Building from source
 
@@ -93,14 +87,14 @@ Requires Rust (latest stable; tested with 1.95).
 
 ```sh
 cargo build --release
-PEERREAPER_DATA_DIR=./data ./target/release/peerreaper
+PEERREAPER_WEB_PASSWORD=change-me ./target/release/peerreaper
 ```
 
 By default the binary reads/writes a `./data` directory in the working directory; override with `PEERREAPER_DATA_DIR=/path/to/dir`.
 
 ## Security notes
 
-- The web UI password is stored in plain text in `config.toml` / env. Use file permissions appropriately and do not expose the UI to the public internet without a reverse proxy and TLS.
+- The web UI password is in env — use Docker secrets or a `.env` file with restrictive permissions; don't commit it.
 - Sessions are in-memory: restarting the binary logs everyone out.
 - CSRF protection is not implemented; `SameSite=Lax` on the session cookie covers the common cases. Don't run untrusted scripts on the same machine.
 

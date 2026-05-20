@@ -13,6 +13,7 @@
         <th>IP</th>
         <th>Age</th>
         <th>Auto-unban in</th>
+        <th class="num">Last observed DL</th>
         <th></th>
       </tr>
     </thead>
@@ -22,6 +23,7 @@
           <td><code>{{ ban.ip }}</code></td>
           <td class="muted">{{ ban.age_human() }}</td>
           <td class="muted">{{ ban.remaining_human() }}</td>
+          <td class="num muted">{{ ban.last_speed_human() }}</td>
           <td>
             <form method="post" action="/bans/unban" style="margin:0;">
               <input type="hidden" name="ip" value="{{ ban.ip }}">
