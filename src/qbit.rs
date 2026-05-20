@@ -24,6 +24,8 @@ pub struct TorrentInfo {
     pub hash: String,
     pub name: String,
     pub state: String,
+    #[serde(default)]
+    pub tracker: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +56,7 @@ struct RawPeer {
 pub struct Peer {
     pub torrent_name: String,
     pub torrent_state: String,
+    pub torrent_tracker: String,
     pub ip: String,
     pub port: u16,
     pub client: String,
@@ -75,6 +78,16 @@ impl Peer {
     pub fn progress_pct(&self) -> String {
         let v = (self.progress * 100.0).clamp(0.0, 100.0);
         format!("{v:.1}%")
+    }
+
+    pub fn tracker_host(&self) -> String {
+        if self.torrent_tracker.is_empty() {
+            return "—".to_string();
+        }
+        Url::parse(&self.torrent_tracker)
+            .ok()
+            .and_then(|u| u.host_str().map(|s| s.to_string()))
+            .unwrap_or_else(|| self.torrent_tracker.clone())
     }
 }
 
@@ -248,6 +261,7 @@ impl QbitClient {
                 out.push(Peer {
                     torrent_name: t.name.clone(),
                     torrent_state: t.state.clone(),
+                    torrent_tracker: t.tracker.clone(),
                     ip: p.ip,
                     port: p.port,
                     client: p.client,

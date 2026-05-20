@@ -368,6 +368,7 @@ fn sorted_and_filtered_peers(peers: Vec<Peer>, sort: &str, dir: &str) -> Vec<Pee
         "client" => filtered.sort_by(|a, b| a.client.cmp(&b.client)),
         "country" => filtered.sort_by(|a, b| a.country.cmp(&b.country)),
         "torrent" => filtered.sort_by(|a, b| a.torrent_name.cmp(&b.torrent_name)),
+        "tracker" => filtered.sort_by(|a, b| a.tracker_host().cmp(&b.tracker_host())),
         "dl" => filtered.sort_by_key(|p| p.dl_speed),
         "progress" => filtered.sort_by(|a, b| {
             a.progress

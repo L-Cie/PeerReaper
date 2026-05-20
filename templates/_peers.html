@@ -19,6 +19,7 @@
         <th class="sortable" onclick="setPeerSort('client')">Client{% call arrow("client") %}</th>
         <th class="sortable" onclick="setPeerSort('country')">Country{% call arrow("country") %}</th>
         <th class="sortable" onclick="setPeerSort('torrent')">Torrent{% call arrow("torrent") %}</th>
+        <th class="sortable" onclick="setPeerSort('tracker')">Tracker{% call arrow("tracker") %}</th>
         <th class="sortable num" onclick="setPeerSort('dl')">DL{% call arrow("dl") %}</th>
         <th class="sortable num" onclick="setPeerSort('up')">UP{% call arrow("up") %}</th>
         <th class="sortable num" onclick="setPeerSort('progress')">Progress{% call arrow("progress") %}</th>
@@ -33,6 +34,7 @@
           <td class="muted">{% if peer.client.is_empty() %}—{% else %}{{ peer.client }}{% endif %}</td>
           <td class="muted">{% if peer.country.is_empty() %}—{% else %}{{ peer.country }}{% endif %}</td>
           <td class="muted">{{ peer.torrent_name }}</td>
+          <td class="muted">{{ peer.tracker_host() }}</td>
           <td class="num">{{ peer.dl_human() }}</td>
           <td class="num">{{ peer.up_human() }}</td>
           <td class="num">{{ peer.progress_pct() }}</td>
