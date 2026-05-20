@@ -17,7 +17,22 @@ pub struct QbitCreds {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BanSettings {
+    #[serde(default = "default_unban_after_secs")]
     pub unban_after_secs: u64,
+    #[serde(default)]
+    pub slow_peer_enabled: bool,
+    #[serde(default = "default_min_dl_speed_kib_s")]
+    pub min_dl_speed_kib_s: u64,
+    #[serde(default)]
+    pub watch_during_download: bool,
+}
+
+fn default_unban_after_secs() -> u64 {
+    3600
+}
+
+fn default_min_dl_speed_kib_s() -> u64 {
+    10
 }
 
 impl Default for Settings {
@@ -30,6 +45,9 @@ impl Default for Settings {
             },
             bans: BanSettings {
                 unban_after_secs: 3600,
+                slow_peer_enabled: false,
+                min_dl_speed_kib_s: 10,
+                watch_during_download: false,
             },
         }
     }

@@ -53,6 +53,7 @@ struct RawPeer {
 #[derive(Debug, Clone)]
 pub struct Peer {
     pub torrent_name: String,
+    pub torrent_state: String,
     pub ip: String,
     pub port: u16,
     pub client: String,
@@ -246,6 +247,7 @@ impl QbitClient {
                 }
                 out.push(Peer {
                     torrent_name: t.name.clone(),
+                    torrent_state: t.state.clone(),
                     ip: p.ip,
                     port: p.port,
                     client: p.client,
@@ -274,6 +276,13 @@ fn is_active_state(state: &str) -> bool {
             | "checkingUP"
             | "queuedDL"
             | "queuedUP"
+    )
+}
+
+pub fn is_seeding_only_state(state: &str) -> bool {
+    matches!(
+        state,
+        "uploading" | "stalledUP" | "forcedUP" | "checkingUP" | "queuedUP"
     )
 }
 

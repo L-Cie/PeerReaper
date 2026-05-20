@@ -1,6 +1,6 @@
 services:
   peerreaper:
-    image: ghcr.io/OWNER/peerreaper:latest
+    image: ghcr.io/L-Cie/peerreaper:latest
     container_name: peerreaper
     restart: unless-stopped
     ports:
@@ -10,7 +10,6 @@ services:
       PGID: 1000
       TZ: Etc/UTC
       PEERREAPER_WEB_BIND: 0.0.0.0:7878
-      PEERREAPER_WEB_PASSWORD: change-me
+      PEERREAPER_WEB_PASSWORD: 'change-me'
     volumes:
-      - ./config:/config
       - ./data:/data

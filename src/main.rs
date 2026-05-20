@@ -2,10 +2,11 @@ mod config;
 mod qbit;
 mod settings;
 mod state;
+mod tracker;
 mod web;
 
 use anyhow::{Context, Result};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -23,15 +24,19 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let config_path = std::env::var("PEERREAPER_CONFIG")
+    let data_dir = std::env::var("PEERREAPER_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("config.toml"));
+        .unwrap_or_else(|_| PathBuf::from("data"));
+
+    std::fs::create_dir_all(&data_dir)
+        .with_context(|| format!("creating data dir {}", data_dir.display()))?;
+
+    let config_path = data_dir.join("config.toml");
+    let settings_path = data_dir.join("settings.json");
+    let bans_path = data_dir.join("bans.json");
 
     let cfg = config::Config::load(&config_path)
         .with_context(|| format!("loading config from {}", config_path.display()))?;
-
-    let settings_path = cfg.state.settings_path();
-    let bans_path = cfg.state.bans_path();
 
     let settings = settings::Settings::load_or_init(&settings_path)
         .with_context(|| format!("loading settings from {}", settings_path.display()))?;
@@ -86,12 +91,13 @@ async fn main() -> Result<()> {
 
     let sweep_state = app_state.clone();
     tokio::spawn(async move {
+        let mut tracker = tracker::SlowPeerTracker::new();
         let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            if let Err(e) = sweep_once(&sweep_state).await {
-                error!(error = %e, "unban sweep failed");
+            if let Err(e) = sweep_once(&sweep_state, &mut tracker).await {
+                error!(error = %e, "sweep failed");
             }
         }
     });
@@ -100,7 +106,7 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&cfg.web.bind)
         .await
         .with_context(|| format!("binding web server to {}", cfg.web.bind))?;
-    info!(bind = %cfg.web.bind, "web UI listening");
+    info!(bind = %cfg.web.bind, data_dir = %data_dir.display(), "web UI listening");
 
     axum::serve(listener, router)
         .with_graceful_shutdown(async {
@@ -113,8 +119,23 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn sweep_once(state: &web::AppState) -> Result<()> {
-    let ttl = Duration::from_secs(state.current_settings().bans.unban_after_secs);
+async fn sweep_once(state: &web::AppState, tracker: &mut tracker::SlowPeerTracker) -> Result<()> {
+    let settings = state.current_settings();
+    let qbit = state.current_qbit();
+
+    if let Some(ref client) = qbit {
+        if settings.bans.slow_peer_enabled {
+            if let Err(e) = detect_slow_peers(state, client, &settings, tracker).await {
+                error!(error = %e, "slow-peer detection failed");
+            }
+        } else {
+            tracker.reset();
+        }
+    } else if settings.bans.slow_peer_enabled {
+        tracker.reset();
+    }
+
+    let ttl = Duration::from_secs(settings.bans.unban_after_secs);
     let expired = {
         let guard = state.store.lock().await;
         guard.expired(ttl)
@@ -122,8 +143,8 @@ async fn sweep_once(state: &web::AppState) -> Result<()> {
     if expired.is_empty() {
         return Ok(());
     }
-    let Some(client) = state.current_qbit() else {
-        warn!(count = expired.len(), "have expired bans but qBittorrent is not connected; skipping sweep");
+    let Some(client) = qbit else {
+        warn!(count = expired.len(), "have expired bans but qBittorrent is not connected; skipping unban");
         return Ok(());
     };
     info!(count = expired.len(), "unbanning expired peers");
@@ -140,6 +161,60 @@ async fn sweep_once(state: &web::AppState) -> Result<()> {
             }
             Err(e) => {
                 error!(ip = %ip, error = %e, "unban failed; will retry next sweep");
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn detect_slow_peers(
+    state: &web::AppState,
+    client: &qbit::QbitClient,
+    settings: &settings::Settings,
+    tracker: &mut tracker::SlowPeerTracker,
+) -> Result<()> {
+    let peers = client.all_peers().await?;
+    let threshold_bps = settings.bans.min_dl_speed_kib_s.saturating_mul(1024);
+    let watch_during_download = settings.bans.watch_during_download;
+
+    let already_banned: HashSet<String> = {
+        let guard = state.store.lock().await;
+        guard.snapshot().into_iter().map(|(ip, _)| ip).collect()
+    };
+
+    let mut max_dl: HashMap<String, u64> = HashMap::new();
+    for p in &peers {
+        if !watch_during_download && !qbit::is_seeding_only_state(&p.torrent_state) {
+            continue;
+        }
+        if p.progress >= 1.0 {
+            continue;
+        }
+        if already_banned.contains(&p.ip) {
+            continue;
+        }
+        let entry = max_dl.entry(p.ip.clone()).or_insert(0);
+        *entry = (*entry).max(p.dl_speed);
+    }
+
+    let to_ban = tracker.evaluate(max_dl, threshold_bps);
+    if to_ban.is_empty() {
+        return Ok(());
+    }
+
+    info!(count = to_ban.len(), threshold_kib_s = settings.bans.min_dl_speed_kib_s, "banning slow peers");
+    for ip in to_ban {
+        match client.ban(&ip).await {
+            Ok(_) => {
+                let mut guard = state.store.lock().await;
+                if let Err(e) = guard.record(&ip) {
+                    error!(ip = %ip, error = %e, "failed to record auto-ban");
+                } else {
+                    info!(ip = %ip, "auto-banned slow peer");
+                }
+            }
+            Err(e) => {
+                error!(ip = %ip, error = %e, "auto-ban failed");
             }
         }
     }

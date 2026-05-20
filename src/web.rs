@@ -347,6 +347,11 @@ struct SettingsForm {
     qbit_username: String,
     qbit_password: String,
     unban_after_secs: u64,
+    #[serde(default)]
+    slow_peer_enabled: Option<String>,
+    min_dl_speed_kib_s: u64,
+    #[serde(default)]
+    watch_during_download: Option<String>,
 }
 
 fn merge_settings(existing: &Settings, form: SettingsForm) -> Result<Settings, String> {
@@ -372,6 +377,9 @@ fn merge_settings(existing: &Settings, form: SettingsForm) -> Result<Settings, S
         },
         bans: BanSettings {
             unban_after_secs: form.unban_after_secs,
+            slow_peer_enabled: form.slow_peer_enabled.is_some(),
+            min_dl_speed_kib_s: form.min_dl_speed_kib_s,
+            watch_during_download: form.watch_during_download.is_some(),
         },
     })
 }

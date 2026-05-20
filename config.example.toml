@@ -1,6 +1,3 @@
 [web]
 bind = "0.0.0.0:7878"
 password = "change-me"
-
-[state]
-dir = "data"

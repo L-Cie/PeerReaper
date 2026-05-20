@@ -24,11 +24,9 @@ if [ "$current_uid" != "$PUID" ]; then
     usermod -o -u "$PUID" peerreaper
 fi
 
-for dir in /config /data; do
-    if [ -d "$dir" ]; then
-        chown peerreaper:peerreaper "$dir" 2>/dev/null || true
-    fi
-done
+if [ -d /data ]; then
+    chown peerreaper:peerreaper /data 2>/dev/null || true
+fi
 
 echo "entrypoint: running as uid=$PUID gid=$PGID"
 exec gosu peerreaper /usr/local/bin/peerreaper "$@"

@@ -14,8 +14,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 peerreaper \
     && useradd -r -u 1000 -g peerreaper -M -d /app peerreaper \
-    && mkdir -p /config /data /app \
-    && chown peerreaper:peerreaper /config /data /app
+    && mkdir -p /data /app \
+    && chown peerreaper:peerreaper /data /app
 
 WORKDIR /app
 
@@ -23,11 +23,10 @@ COPY --from=builder /build/target/release/peerreaper /usr/local/bin/peerreaper
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
-ENV PEERREAPER_CONFIG=/config/config.toml \
-    PEERREAPER_STATE_DIR=/data \
+ENV PEERREAPER_DATA_DIR=/data \
     PUID=1000 \
     PGID=1000
 EXPOSE 7878
-VOLUME ["/config", "/data"]
+VOLUME ["/data"]
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
