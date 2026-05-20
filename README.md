@@ -1,26 +1,42 @@
 <p align="center">
-  <img src="peerreaper.png" alt="PeerReaper" width="500">
+  <img src="peerreaper.png" alt="PeerReaper" width="320">
 </p>
 
 <h1 align="center">PeerReaper</h1>
 
 <p align="center">
-  Monitor and manage peers in your qBittorrent instance from a small self-hosted web UI.
+  A small self-hosted companion for qBittorrent that finds and bans slow leechers automatically — with a web UI for the bits you want to drive yourself.
+</p>
+
+<p align="center">
+  <a href="https://github.com/l-cie/peerreaper/actions/workflows/docker.yml"><img src="https://github.com/l-cie/peerreaper/actions/workflows/docker.yml/badge.svg" alt="Build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
 </p>
 
 ---
 
+## What it does
+
+qBittorrent will happily keep uploading to peers that barely consume any bandwidth, slowly burning your upload slots. PeerReaper watches the per-peer upload speed of your seeding torrents and bans peers whose download from you stays below a configurable threshold. Bans are time-boxed and lifted automatically.
+
+You also get a small web UI to:
+
+- See which peers are actively downloading from you (sortable table, auto-refreshing)
+- Ban or unban a peer manually
+- Configure the qBit connection and auto-ban behaviour
+- Wipe the entire ban list with one click
+
 ## Features
 
-- Connect and authenticate to a qBittorrent 5.1.4 Web API instance
-- Web UI with single-password login
-- Dashboard: active peers (only those downloading at > 0 KB/s), sortable columns, fixed-height scrollable table
-- **Automatic banning** of slow leechers — peers below a configurable KiB/s threshold are banned after they've been observed slow across two consecutive sweeps
-- Scope toggle: by default only torrents that are *only seeding* are watched; optionally include actively-downloading torrents
+- Connects to qBittorrent (WebUI API v2.x)
+- Single-password web UI on a configurable port
+- **Auto-ban slow leechers** — peers below a KiB/s threshold for two consecutive sweeps are banned
+- **Configurable scope** — by default only seed-only torrents are watched; optionally include actively-downloading ones
+- **Auto-unban** — every ban gets a TTL and is lifted when it expires
 - Manual ban from the dashboard; manual unban from the bans page; **unban-all** in one click
-- Auto-unban after a configurable TTL
-- Last observed download speed recorded with each ban
-- Persistent state across restarts
+- Last observed download speed is recorded alongside every ban
+- State persists across restarts as plain JSON files
+- Multi-arch-ready Dockerfile with PUID/PGID support
 
 ## Quick start (Docker Compose)
 
@@ -42,62 +58,65 @@ services:
       - ./data:/data
 ```
 
- Open `http://<host>:8642`, sign in with the password from `PEERREAPER_WEB_PASSWORD`, and point the app at your qBittorrent instance via the settings panel.
-
-> GHCR images are private by default. After the first successful CI run, mark the package public in your repo's package settings if you want to pull without authentication.
+Open `http://<host>:8642`, sign in with the password you set above, then point PeerReaper at your qBittorrent instance under **Settings → qBittorrent instance**.
 
 ## Configuration
 
 PeerReaper has exactly two configuration surfaces:
 
 1. **Environment variables** for bootstrap — web bind, web password, data dir
-2. **The web UI** for everything else — qBit URL/creds, ban thresholds, etc.
+2. **The web UI** for everything else — qBit URL/credentials, auto-ban behaviour, unban duration
 
-Nothing else. No second config file, no overlap.
+No other config files. No overlap between the two.
 
-### Bootstrap (environment variables)
+### Environment variables
 
-| Setting          | Env var                    | Default          | Notes                                       |
-| ---------------- | -------------------------- | ---------------- | ------------------------------------------- |
-| Web bind address | `PEERREAPER_WEB_BIND`      | `0.0.0.0:8642`   |                                             |
-| Web password     | `PEERREAPER_WEB_PASSWORD`  | —                | **Required.** Protects the web UI.          |
-| Data directory   | `PEERREAPER_DATA_DIR`      | `/data` (Docker) | Holds `settings.json` + `bans.json`.        |
-| PUID / PGID      | `PUID` / `PGID`            | `1000`           | UID/GID the binary runs as (Docker only).   |
+| Setting          | Env var                    | Default          | Notes                                                         |
+| ---------------- | -------------------------- | ---------------- | ------------------------------------------------------------- |
+| Web bind         | `PEERREAPER_WEB_BIND`      | `0.0.0.0:8642`   |                                                               |
+| Web password     | `PEERREAPER_WEB_PASSWORD`  | —                | **Required.** Protects the web UI.                            |
+| Data directory   | `PEERREAPER_DATA_DIR`      | `/data` (Docker) | Holds `settings.json` and `bans.json`.                        |
+| PUID / PGID      | `PUID` / `PGID`            | `1000`           | UID/GID the binary runs as (Docker only).                     |
+| Log filter       | `RUST_LOG`                 | `info`           | Standard `tracing-subscriber` env filter.                     |
 
-### Runtime (the web UI)
-
-Everything qBit-related lives in `<data_dir>/settings.json`, written from the **Settings** page:
-
-- qBit URL, username, password
-- Unban-after duration
-- Auto-ban toggle, KiB/s threshold, watch-during-download toggle
-
-For first-run convenience, these env vars seed `settings.json` if it doesn't exist yet: `PEERREAPER_QBIT_URL`, `PEERREAPER_QBIT_USERNAME`, `PEERREAPER_QBIT_PASSWORD`, `PEERREAPER_UNBAN_AFTER_SECS`.
+For first-run convenience, `PEERREAPER_QBIT_URL`, `PEERREAPER_QBIT_USERNAME`, `PEERREAPER_QBIT_PASSWORD` and `PEERREAPER_UNBAN_AFTER_SECS` will seed `settings.json` if it doesn't exist yet.
 
 ### Files in the data directory
 
-| File            | Written by              | Purpose                                          |
-| --------------- | ----------------------- | ------------------------------------------------ |
-| `settings.json` | Web UI / first-run seed | qBit creds, ban settings                         |
-| `bans.json`     | Sweep + manual ban/unban| IPs PeerReaper banned + last observed DL speed   |
+| File            | Written by                | Purpose                                          |
+| --------------- | ------------------------- | ------------------------------------------------ |
+| `settings.json` | Web UI / first-run seed   | qBit credentials, ban settings                   |
+| `bans.json`     | Sweep, manual ban / unban | IPs PeerReaper banned + last observed DL speed   |
+
+## How it works
+
+A background sweep runs every 30 seconds. On each sweep, PeerReaper:
+
+1. Fetches the active torrents and their peer lists from qBittorrent.
+2. For each peer that is currently downloading from you (`up_speed > 0`), records the rate.
+3. If a peer has been observed below the configured threshold across **two consecutive sweeps**, it's added to qBittorrent's banned-IPs list and stamped in `bans.json`.
+4. Any ban older than the configured TTL is removed.
+
+The two-sweep requirement gives newly-connected peers a 30–60 second grace window so they aren't punished for not ramping up instantly.
 
 ## Building from source
 
-Requires Rust (latest stable; tested with 1.95).
+Requires a current Rust toolchain (1.85 or newer).
 
 ```sh
 cargo build --release
 PEERREAPER_WEB_PASSWORD=change-me ./target/release/peerreaper
 ```
 
-By default the binary reads/writes a `./data` directory in the working directory; override with `PEERREAPER_DATA_DIR=/path/to/dir`.
+By default the binary reads and writes a `./data` directory relative to the working directory. Override with `PEERREAPER_DATA_DIR`.
 
 ## Security notes
 
-- The web UI password is in env — use Docker secrets or a `.env` file with restrictive permissions; don't commit it.
-- Sessions are in-memory: restarting the binary logs everyone out.
-- CSRF protection is not implemented; `SameSite=Lax` on the session cookie covers the common cases. Don't run untrusted scripts on the same machine.
+- The web password is read from an environment variable. Use Docker secrets or a `.env` file with restrictive permissions; do not commit it.
+- Sessions are stored in memory only — restarting the binary signs everyone out.
+- CSRF protection is not implemented. `SameSite=Lax` on the session cookie covers the common cases but is not airtight; do not expose the UI to untrusted networks without a reverse proxy that adds its own protections.
+- The UI ships HTTP only. Put it behind a reverse proxy (Caddy, nginx, Traefik) for TLS.
 
 ## License
 
-MIT
+[MIT](LICENSE)

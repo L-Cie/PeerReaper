@@ -5,8 +5,8 @@
 
 <main>
   <section>
-    <h2>qBittorrent connection</h2>
-    <form id="settings-form" onsubmit="return false;">
+    <h2>qBittorrent instance</h2>
+    <form id="qbit-form" onsubmit="return false;">
       <div class="form-row">
         <div class="field">
           <label for="qbit_url">URL</label>
@@ -17,22 +17,31 @@
           <input type="text" id="qbit_username" name="qbit_username" value="{{ settings.qbit.username }}" required>
         </div>
       </div>
-      <div class="form-row">
-        <div class="field">
-          <label for="qbit_password">Password <span class="muted">(leave blank to keep current)</span></label>
-          <input type="password" id="qbit_password" name="qbit_password" autocomplete="new-password">
-        </div>
-        <div class="field">
-          <label for="unban_after_secs">Unban after (seconds)</label>
-          <input type="number" id="unban_after_secs" name="unban_after_secs" value="{{ settings.bans.unban_after_secs }}" min="1" required>
-        </div>
+      <div class="field">
+        <label for="qbit_password">Password <span class="muted">(leave blank to keep current)</span></label>
+        <input type="password" id="qbit_password" name="qbit_password" autocomplete="new-password">
       </div>
+      <div class="actions">
+        <button type="button"
+                hx-post="/settings/qbit"
+                hx-target="#qbit-result"
+                hx-include="closest form">Save qBittorrent settings</button>
+        <button type="button" class="ghost"
+                hx-post="/settings/test"
+                hx-target="#qbit-result"
+                hx-include="closest form">Test connection</button>
+      </div>
+      <div id="qbit-result" style="margin-top: 12px;"></div>
+    </form>
+  </section>
 
-      <h3 style="margin: 20px 0 12px; font-size: 12px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Auto-ban slow peers</h3>
+  <section>
+    <h2>Auto-ban</h2>
+    <form id="autoban-form" onsubmit="return false;">
       <div class="field">
         <label style="display: flex; align-items: center; gap: 8px; color: #e1e3e6; font-size: 13px; margin-bottom: 0;">
           <input type="checkbox" name="slow_peer_enabled" {% if settings.bans.slow_peer_enabled %}checked{% endif %}>
-          Enable
+          Enable auto-ban for slow leechers
         </label>
       </div>
       <div class="form-row">
@@ -47,12 +56,30 @@
           </label>
         </div>
       </div>
-
       <div class="actions">
-        <button type="button" hx-post="/settings" hx-target="#settings-result" hx-include="#settings-form">Save</button>
-        <button type="button" class="ghost" hx-post="/settings/test" hx-target="#settings-result" hx-include="#settings-form">Test connection</button>
+        <button type="button"
+                hx-post="/settings/autoban"
+                hx-target="#autoban-result"
+                hx-include="closest form">Save auto-ban settings</button>
       </div>
-      <div id="settings-result" style="margin-top: 12px;"></div>
+      <div id="autoban-result" style="margin-top: 12px;"></div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Unban</h2>
+    <form id="unban-form" onsubmit="return false;">
+      <div class="field">
+        <label for="unban_after_secs">Unban automatically after (seconds) <span class="muted">— applies to both manual and auto bans</span></label>
+        <input type="number" id="unban_after_secs" name="unban_after_secs" value="{{ settings.bans.unban_after_secs }}" min="1" required>
+      </div>
+      <div class="actions">
+        <button type="button"
+                hx-post="/settings/unban"
+                hx-target="#unban-result"
+                hx-include="closest form">Save unban duration</button>
+      </div>
+      <div id="unban-result" style="margin-top: 12px;"></div>
     </form>
   </section>
 </main>

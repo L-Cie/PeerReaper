@@ -23,10 +23,10 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let web_bind = std::env::var("PEERREAPER_WEB_BIND")
-        .unwrap_or_else(|_| "0.0.0.0:8642".to_string());
-    let web_password = std::env::var("PEERREAPER_WEB_PASSWORD")
-        .context("PEERREAPER_WEB_PASSWORD must be set")?;
+    let web_bind =
+        std::env::var("PEERREAPER_WEB_BIND").unwrap_or_else(|_| "0.0.0.0:8642".to_string());
+    let web_password =
+        std::env::var("PEERREAPER_WEB_PASSWORD").context("PEERREAPER_WEB_PASSWORD must be set")?;
     if web_password.is_empty() {
         anyhow::bail!("PEERREAPER_WEB_PASSWORD must not be empty");
     }
@@ -148,7 +148,10 @@ async fn sweep_once(state: &web::AppState, tracker: &mut tracker::SlowPeerTracke
         return Ok(());
     }
     let Some(client) = qbit else {
-        warn!(count = expired.len(), "have expired bans but qBittorrent is not connected; skipping unban");
+        warn!(
+            count = expired.len(),
+            "have expired bans but qBittorrent is not connected; skipping unban"
+        );
         return Ok(());
     };
     info!(count = expired.len(), "unbanning expired peers");
@@ -209,7 +212,11 @@ async fn detect_slow_peers(
         return Ok(());
     }
 
-    info!(count = to_ban.len(), threshold_kib_s = settings.bans.min_dl_speed_kib_s, "banning slow peers");
+    info!(
+        count = to_ban.len(),
+        threshold_kib_s = settings.bans.min_dl_speed_kib_s,
+        "banning slow peers"
+    );
     for (ip, last_speed) in to_ban {
         match client.ban(&ip).await {
             Ok(_) => {

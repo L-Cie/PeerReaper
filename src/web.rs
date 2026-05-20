@@ -1,5 +1,5 @@
 use crate::qbit::{Peer, QbitClient};
-use crate::settings::{BanSettings, QbitCreds, Settings};
+use crate::settings::{QbitCreds, Settings};
 use crate::state::{BanEntry, BanStore};
 use askama::Template;
 use axum::extract::{Query, State};
@@ -60,7 +60,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         // pages
         .route("/", get(dashboard_page))
         .route("/bans", get(bans_page))
-        .route("/settings", get(settings_page).post(save_settings))
+        .route("/settings", get(settings_page))
+        .route("/settings/qbit", post(save_qbit))
+        .route("/settings/autoban", post(save_autoban))
+        .route("/settings/unban", post(save_unban))
         .route("/settings/test", post(test_settings))
         // partials (htmx swaps)
         .route("/peers/list", get(peers_partial))
@@ -225,8 +228,7 @@ async fn do_login(
 ) -> Response {
     let expected = state.web_password.as_bytes();
     let provided = form.password.as_bytes();
-    let matches =
-        expected.len() == provided.len() && bool::from(expected.ct_eq(provided));
+    let matches = expected.len() == provided.len() && bool::from(expected.ct_eq(provided));
 
     if !matches {
         return render(&LoginTemplate {
@@ -415,10 +417,7 @@ struct BanForm {
     speed_bps: u64,
 }
 
-async fn ban_peer(
-    State(state): State<Arc<AppState>>,
-    Form(form): Form<BanForm>,
-) -> Response {
+async fn ban_peer(State(state): State<Arc<AppState>>, Form(form): Form<BanForm>) -> Response {
     let ip = form.ip.trim().to_string();
     if ip.is_empty() {
         return (StatusCode::BAD_REQUEST, "ip required").into_response();
@@ -437,8 +436,7 @@ async fn ban_peer(
         }
         Err(e) => {
             error!(ip = %ip, error = %e, "ban failed");
-            return (StatusCode::BAD_GATEWAY, format!("ban failed: {e:#}"))
-                .into_response();
+            return (StatusCode::BAD_GATEWAY, format!("ban failed: {e:#}")).into_response();
         }
     }
     trigger_refresh()
@@ -449,10 +447,7 @@ struct IpForm {
     ip: String,
 }
 
-async fn unban_peer(
-    State(state): State<Arc<AppState>>,
-    Form(form): Form<IpForm>,
-) -> Response {
+async fn unban_peer(State(state): State<Arc<AppState>>, Form(form): Form<IpForm>) -> Response {
     let ip = form.ip.trim().to_string();
     if ip.is_empty() {
         return (StatusCode::BAD_REQUEST, "ip required").into_response();
@@ -474,8 +469,7 @@ async fn unban_peer(
         }
         Err(e) => {
             error!(ip = %ip, error = %e, "unban failed");
-            return (StatusCode::BAD_GATEWAY, format!("unban failed: {e:#}"))
-                .into_response();
+            return (StatusCode::BAD_GATEWAY, format!("unban failed: {e:#}")).into_response();
         }
     }
     trigger_refresh()
@@ -512,11 +506,14 @@ async fn unban_all(State(state): State<Arc<AppState>>) -> Response {
 // -- Settings save/test -------------------------------------------------------
 
 #[derive(Deserialize)]
-struct SettingsForm {
+struct QbitForm {
     qbit_url: String,
     qbit_username: String,
     qbit_password: String,
-    unban_after_secs: u64,
+}
+
+#[derive(Deserialize)]
+struct AutobanForm {
     #[serde(default)]
     slow_peer_enabled: Option<String>,
     min_dl_speed_kib_s: u64,
@@ -524,51 +521,45 @@ struct SettingsForm {
     watch_during_download: Option<String>,
 }
 
-fn merge_settings(existing: &Settings, form: SettingsForm) -> Result<Settings, String> {
+#[derive(Deserialize)]
+struct UnbanForm {
+    unban_after_secs: u64,
+}
+
+fn effective_password(existing: &str, supplied: &str) -> String {
+    if supplied.is_empty() {
+        existing.to_string()
+    } else {
+        supplied.to_string()
+    }
+}
+
+fn build_qbit_creds(form: &QbitForm, existing: &Settings) -> Result<QbitCreds, String> {
     if form.qbit_url.trim().is_empty() {
         return Err("qBittorrent URL is required.".into());
     }
     if form.qbit_username.trim().is_empty() {
         return Err("qBittorrent username is required.".into());
     }
-    if form.unban_after_secs == 0 {
-        return Err("Unban interval must be greater than zero.".into());
-    }
-    let password = if form.qbit_password.is_empty() {
-        existing.qbit.password.clone()
-    } else {
-        form.qbit_password
-    };
-    Ok(Settings {
-        qbit: QbitCreds {
-            url: form.qbit_url.trim().to_string(),
-            username: form.qbit_username.trim().to_string(),
-            password,
-        },
-        bans: BanSettings {
-            unban_after_secs: form.unban_after_secs,
-            slow_peer_enabled: form.slow_peer_enabled.is_some(),
-            min_dl_speed_kib_s: form.min_dl_speed_kib_s,
-            watch_during_download: form.watch_during_download.is_some(),
-        },
+    Ok(QbitCreds {
+        url: form.qbit_url.trim().to_string(),
+        username: form.qbit_username.trim().to_string(),
+        password: effective_password(&existing.qbit.password, &form.qbit_password),
     })
 }
 
-async fn save_settings(
-    State(state): State<Arc<AppState>>,
-    Form(form): Form<SettingsForm>,
-) -> Response {
+async fn save_qbit(State(state): State<Arc<AppState>>, Form(form): Form<QbitForm>) -> Response {
     let existing = state.current_settings();
-    let new_settings = match merge_settings(&existing, form) {
-        Ok(s) => s,
-        Err(msg) => return render(&SettingsResultTemplate { ok: false, message: msg }),
+    let creds = match build_qbit_creds(&form, &existing) {
+        Ok(c) => c,
+        Err(msg) => return result(false, msg),
     };
 
+    let mut new_settings = existing;
+    new_settings.qbit = creds;
+
     if let Err(e) = new_settings.save(&state.settings_path) {
-        return render(&SettingsResultTemplate {
-            ok: false,
-            message: format!("Failed to save settings: {e:#}"),
-        });
+        return result(false, format!("Failed to save: {e:#}"));
     }
 
     let client = match QbitClient::new(&new_settings.qbit) {
@@ -577,10 +568,10 @@ async fn save_settings(
             *state.settings.write().unwrap() = new_settings;
             state.set_qbit(None);
             state.set_version(None);
-            return render(&SettingsResultTemplate {
-                ok: false,
-                message: format!("Saved, but URL is invalid: {e:#}"),
-            });
+            return result(
+                false,
+                format!("qBittorrent settings saved, but URL is invalid: {e:#}"),
+            );
         }
     };
 
@@ -593,58 +584,79 @@ async fn save_settings(
             state.set_qbit(Some(client));
             state.set_version(version.clone());
             let msg = match version {
-                Some(v) => format!("Settings saved. Connected to qBittorrent {v}."),
-                None => "Settings saved. Connected.".to_string(),
+                Some(v) => format!("qBittorrent settings saved. Connected to {v}."),
+                None => "qBittorrent settings saved. Connected.".to_string(),
             };
-            render(&SettingsResultTemplate { ok: true, message: msg })
+            result(true, msg)
         }
         Err(e) => {
             state.set_qbit(None);
             state.set_version(None);
-            render(&SettingsResultTemplate {
-                ok: false,
-                message: format!("Saved, but connection failed: {e:#}"),
-            })
+            result(
+                false,
+                format!("qBittorrent settings saved, but connection failed: {e:#}"),
+            )
         }
     }
 }
 
-async fn test_settings(
+async fn save_autoban(
     State(state): State<Arc<AppState>>,
-    Form(form): Form<SettingsForm>,
+    Form(form): Form<AutobanForm>,
 ) -> Response {
+    let mut new_settings = state.current_settings();
+    new_settings.bans.slow_peer_enabled = form.slow_peer_enabled.is_some();
+    new_settings.bans.min_dl_speed_kib_s = form.min_dl_speed_kib_s;
+    new_settings.bans.watch_during_download = form.watch_during_download.is_some();
+
+    if let Err(e) = new_settings.save(&state.settings_path) {
+        return result(false, format!("Failed to save: {e:#}"));
+    }
+    *state.settings.write().unwrap() = new_settings;
+    result(true, "Auto-ban settings saved.".to_string())
+}
+
+async fn save_unban(State(state): State<Arc<AppState>>, Form(form): Form<UnbanForm>) -> Response {
+    if form.unban_after_secs == 0 {
+        return result(
+            false,
+            "Unban duration must be greater than zero.".to_string(),
+        );
+    }
+
+    let mut new_settings = state.current_settings();
+    new_settings.bans.unban_after_secs = form.unban_after_secs;
+
+    if let Err(e) = new_settings.save(&state.settings_path) {
+        return result(false, format!("Failed to save: {e:#}"));
+    }
+    *state.settings.write().unwrap() = new_settings;
+    result(true, "Unban duration saved.".to_string())
+}
+
+async fn test_settings(State(state): State<Arc<AppState>>, Form(form): Form<QbitForm>) -> Response {
     let existing = state.current_settings();
-    let candidate = match merge_settings(&existing, form) {
-        Ok(s) => s,
-        Err(msg) => return render(&SettingsResultTemplate { ok: false, message: msg }),
+    let creds = match build_qbit_creds(&form, &existing) {
+        Ok(c) => c,
+        Err(msg) => return result(false, msg),
     };
 
-    let client = match QbitClient::new(&candidate.qbit) {
+    let client = match QbitClient::new(&creds) {
         Ok(c) => c,
-        Err(e) => {
-            return render(&SettingsResultTemplate {
-                ok: false,
-                message: format!("Invalid URL: {e:#}"),
-            });
-        }
+        Err(e) => return result(false, format!("Invalid URL: {e:#}")),
     };
 
     match client.login().await {
         Ok(_) => match client.version().await {
-            Ok(v) => render(&SettingsResultTemplate {
-                ok: true,
-                message: format!("Connected. qBittorrent {v}."),
-            }),
-            Err(e) => render(&SettingsResultTemplate {
-                ok: false,
-                message: format!("Login OK, version check failed: {e:#}"),
-            }),
+            Ok(v) => result(true, format!("Connected. qBittorrent {v}.")),
+            Err(e) => result(false, format!("Login OK, version check failed: {e:#}")),
         },
-        Err(e) => render(&SettingsResultTemplate {
-            ok: false,
-            message: format!("Connection failed: {e:#}"),
-        }),
+        Err(e) => result(false, format!("Connection failed: {e:#}")),
     }
+}
+
+fn result(ok: bool, message: String) -> Response {
+    render(&SettingsResultTemplate { ok, message })
 }
 
 // -- Helpers ------------------------------------------------------------------
@@ -669,8 +681,7 @@ fn new_session_token() -> String {
     let mut rng = rand::thread_rng();
     (0..32)
         .map(|_| {
-            const CHARS: &[u8] =
-                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+            const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
             CHARS[rng.gen_range(0..CHARS.len())] as char
         })
         .collect()

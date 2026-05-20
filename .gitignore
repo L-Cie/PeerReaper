@@ -4,3 +4,4 @@ config.toml
 /data
 .claude
 .DS_Store
+CLAUDE.md

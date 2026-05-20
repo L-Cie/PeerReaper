@@ -17,9 +17,7 @@ struct StateFile {
     bans: HashMap<String, BanEntry>,
 }
 
-fn deserialize_bans_compat<'de, D>(
-    deserializer: D,
-) -> Result<HashMap<String, BanEntry>, D::Error>
+fn deserialize_bans_compat<'de, D>(deserializer: D) -> Result<HashMap<String, BanEntry>, D::Error>
 where
     D: Deserializer<'de>,
 {
