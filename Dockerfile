@@ -1,11 +1,12 @@
-FROM rust:1.85-bookworm AS builder
+FROM rust:1-bookworm AS builder
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
 COPY templates ./templates
+COPY peerreaper.png ./peerreaper.png
 
-RUN cargo build --release --locked || cargo build --release
+RUN cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \

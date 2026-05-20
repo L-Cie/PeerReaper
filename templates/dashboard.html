@@ -2,7 +2,10 @@
 {% block title %}PeerReaper{% endblock %}
 {% block body %}
 <header>
-  <h1>PeerReaper</h1>
+  <h1 style="display: flex; align-items: center; gap: 10px;">
+    <img src="/icon.png" alt="" style="height: 28px; width: 28px; border-radius: 4px;">
+    PeerReaper
+  </h1>
   <div style="display: flex; align-items: center; gap: 16px;">
     {% if qbit_connected %}
       <span class="status ok">connected</span>

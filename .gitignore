@@ -3,4 +3,4 @@ config.toml
 .env
 /data
 .claude
-
+.DS_Store

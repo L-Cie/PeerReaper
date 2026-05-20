@@ -3,7 +3,9 @@
 {% block body %}
 <div class="login-wrap">
   <section>
-    <h2>PeerReaper</h2>
+    <div style="text-align: center; margin-bottom: 16px;">
+      <img src="/icon.png" alt="PeerReaper" style="height: 96px; width: 96px; border-radius: 8px;">
+    </div>
     {% match error %}
       {% when Some with (msg) %}
         <div class="error">{{ msg }}</div>

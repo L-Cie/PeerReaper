@@ -53,7 +53,6 @@ struct RawPeer {
 #[derive(Debug, Clone)]
 pub struct Peer {
     pub torrent_name: String,
-    pub torrent_hash: String,
     pub ip: String,
     pub port: u16,
     pub client: String,
@@ -64,10 +63,6 @@ pub struct Peer {
 }
 
 impl Peer {
-    pub fn endpoint(&self) -> String {
-        format!("{}:{}", self.ip, self.port)
-    }
-
     pub fn dl_human(&self) -> String {
         format_speed(self.dl_speed)
     }
@@ -251,7 +246,6 @@ impl QbitClient {
                 }
                 out.push(Peer {
                     torrent_name: t.name.clone(),
-                    torrent_hash: t.hash.clone(),
                     ip: p.ip,
                     port: p.port,
                     client: p.client,

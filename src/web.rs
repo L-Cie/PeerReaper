@@ -20,6 +20,7 @@ use tokio::sync::Mutex;
 use tracing::{error, info, warn};
 
 const SESSION_COOKIE: &str = "pr_session";
+const ICON_PNG: &[u8] = include_bytes!("../peerreaper.png");
 
 pub struct AppState {
     pub web_password: String,
@@ -59,7 +60,19 @@ pub fn router(state: Arc<AppState>) -> Router {
             require_auth,
         ))
         .route("/login", get(login_page).post(do_login))
+        .route("/icon.png", get(icon))
         .with_state(state)
+}
+
+async fn icon() -> Response {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "image/png"),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        ICON_PNG,
+    )
+        .into_response()
 }
 
 async fn require_auth(
