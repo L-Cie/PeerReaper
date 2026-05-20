@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="peerreaper.png" alt="PeerReaper" width="320">
+  <img src="peerreaper.png" alt="PeerReaper" width="500">
 </p>
 
 <h1 align="center">PeerReaper</h1>
@@ -66,8 +66,6 @@ PeerReaper has exactly two configuration surfaces:
 
 1. **Environment variables** for bootstrap — web bind, web password, data dir
 2. **The web UI** for everything else — qBit URL/credentials, auto-ban behaviour, unban duration
-
-No other config files. No overlap between the two.
 
 ### Environment variables
 
