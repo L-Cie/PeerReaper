@@ -18,7 +18,7 @@ current_gid="$(id -g peerreaper)"
 
 if [ "$current_gid" != "$PGID" ]; then
     groupmod -o -g "$PGID" peerreaper
-    usermod -o -g "$PGID" peerreaper
+    usermod -g "$PGID" peerreaper
 fi
 if [ "$current_uid" != "$PUID" ]; then
     usermod -o -u "$PUID" peerreaper

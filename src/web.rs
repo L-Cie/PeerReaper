@@ -321,10 +321,10 @@ struct PeerSort {
 }
 
 fn default_sort() -> String {
-    "dl".into()
+    "up".into()
 }
 fn default_dir() -> String {
-    "desc".into()
+    "asc".into()
 }
 
 async fn peers_partial(
@@ -358,7 +358,7 @@ async fn bans_partial(State(state): State<Arc<AppState>>) -> Response {
 }
 
 fn sorted_and_filtered_peers(peers: Vec<Peer>, sort: &str, dir: &str) -> Vec<Peer> {
-    let mut filtered: Vec<Peer> = peers.into_iter().filter(|p| p.dl_speed > 0).collect();
+    let mut filtered: Vec<Peer> = peers.into_iter().filter(|p| p.up_speed > 0).collect();
     let asc = dir != "desc";
     match sort {
         "ip" => filtered.sort_by(|a, b| a.ip.cmp(&b.ip)),
@@ -366,13 +366,13 @@ fn sorted_and_filtered_peers(peers: Vec<Peer>, sort: &str, dir: &str) -> Vec<Pee
         "client" => filtered.sort_by(|a, b| a.client.cmp(&b.client)),
         "country" => filtered.sort_by(|a, b| a.country.cmp(&b.country)),
         "torrent" => filtered.sort_by(|a, b| a.torrent_name.cmp(&b.torrent_name)),
-        "up" => filtered.sort_by_key(|p| p.up_speed),
+        "dl" => filtered.sort_by_key(|p| p.dl_speed),
         "progress" => filtered.sort_by(|a, b| {
             a.progress
                 .partial_cmp(&b.progress)
                 .unwrap_or(Ordering::Equal)
         }),
-        _ => filtered.sort_by_key(|p| p.dl_speed),
+        _ => filtered.sort_by_key(|p| p.up_speed),
     }
     if !asc {
         filtered.reverse();
@@ -412,7 +412,7 @@ async fn build_ban_rows(state: &AppState) -> Vec<BanRow> {
 struct BanForm {
     ip: String,
     #[serde(default)]
-    dl_speed_bps: u64,
+    speed_bps: u64,
 }
 
 async fn ban_peer(
@@ -429,7 +429,7 @@ async fn ban_peer(
     match qbit.ban(&ip).await {
         Ok(_) => {
             let mut guard = state.store.lock().await;
-            if let Err(e) = guard.record(&ip, form.dl_speed_bps) {
+            if let Err(e) = guard.record(&ip, form.speed_bps) {
                 error!(ip = %ip, error = %e, "failed to record ban");
             } else {
                 info!(ip = %ip, "manually banned");

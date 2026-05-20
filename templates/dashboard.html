@@ -10,7 +10,7 @@
          id="peers-table"
          hx-get="/peers/list"
          hx-trigger="every 5s, refresh from:body"
-         hx-vals='js:{sort: window.peerSort || "{{ sort }}", dir: window.peerDir || "{{ dir }}"}'
+         hx-vals='js:{sort: window.peerSort_v2 || "{{ sort }}", dir: window.peerDir || "{{ dir }}"}'
          hx-swap="innerHTML">
       {% include "_peers.html" %}
     </div>
@@ -19,16 +19,16 @@
 
 <script>
   (function() {
-    window.peerSort = localStorage.getItem("peerSort") || "{{ sort }}";
+    window.peerSort_v2 = localStorage.getItem("peerSort_v2") || "{{ sort }}";
     window.peerDir = localStorage.getItem("peerDir") || "{{ dir }}";
     window.setPeerSort = function(col) {
-      if (window.peerSort === col) {
+      if (window.peerSort_v2 === col) {
         window.peerDir = window.peerDir === "asc" ? "desc" : "asc";
       } else {
-        window.peerSort = col;
+        window.peerSort_v2 = col;
         window.peerDir = "asc";
       }
-      localStorage.setItem("peerSort", window.peerSort);
+      localStorage.setItem("peerSort_v2", window.peerSort_v2);
       localStorage.setItem("peerDir", window.peerDir);
       htmx.trigger("#peers-table", "refresh");
     };

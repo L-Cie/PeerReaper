@@ -9,7 +9,7 @@
 {% if !qbit_connected %}
   <div class="empty">Configure qBittorrent in <a href="/settings" style="color:#60a5fa;">Settings</a> to see peers.</div>
 {% else if peers.is_empty() %}
-  <div class="empty">No active peers (downloading at &gt; 0 KB/s).</div>
+  <div class="empty">No peers actively downloading from this instance.</div>
 {% else %}
   <table>
     <thead>
@@ -39,7 +39,7 @@
           <td>
             <form method="post" action="/peers/ban" style="margin:0;">
               <input type="hidden" name="ip" value="{{ peer.ip }}">
-              <input type="hidden" name="dl_speed_bps" value="{{ peer.dl_speed }}">
+              <input type="hidden" name="speed_bps" value="{{ peer.up_speed }}">
               <button class="danger" type="submit" hx-post="/peers/ban" hx-swap="none">Ban</button>
             </form>
           </td>

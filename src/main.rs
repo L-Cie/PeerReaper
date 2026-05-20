@@ -186,9 +186,9 @@ async fn detect_slow_peers(
         guard.snapshot().into_iter().map(|(ip, _)| ip).collect()
     };
 
-    let mut max_dl: HashMap<String, u64> = HashMap::new();
+    let mut max_up: HashMap<String, u64> = HashMap::new();
     for p in &peers {
-        if p.dl_speed == 0 {
+        if p.up_speed == 0 {
             continue;
         }
         if !watch_during_download && !qbit::is_seeding_only_state(&p.torrent_state) {
@@ -200,11 +200,11 @@ async fn detect_slow_peers(
         if already_banned.contains(&p.ip) {
             continue;
         }
-        let entry = max_dl.entry(p.ip.clone()).or_insert(0);
-        *entry = (*entry).max(p.dl_speed);
+        let entry = max_up.entry(p.ip.clone()).or_insert(0);
+        *entry = (*entry).max(p.up_speed);
     }
 
-    let to_ban = tracker.evaluate(max_dl, threshold_bps);
+    let to_ban = tracker.evaluate(max_up, threshold_bps);
     if to_ban.is_empty() {
         return Ok(());
     }
